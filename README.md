@@ -20,6 +20,7 @@ If you have already installed `gz-usd` you might want to visit [the tutorial sec
 You will need all of the dependencies for sdformat, along with the following additional dependencies:
 * [USD](https://github.com/PixarAnimationStudios/OpenUSD#getting-and-building-the-code):
     Supported versions are OpenUSD 24.08 and 25.05.
+    The exported USD loads unchanged in Isaac Sim 6.1 and 6.2 (OpenUSD 25.11 / 26.08 at runtime; validated 2026-10-21).
     Note: USD support is only available when building sdformat from source. USD requires CMAKE 3.12 this package is available from Ubuntu 20.0.
 
     Clone the USD repository
