@@ -52,8 +52,9 @@ inline namespace GZ_USD_VERSION_NAMESPACE {
 //
 namespace usd
 {
-  /// \brief Maximum friction coefficient exported to USD
-  static double gMaxFriction = 1.0;
+  /// \brief Maximum friction coefficient exported to USD, by default the
+  /// friction of Isaac Lab's default ground plane
+  static double gMaxFriction = 0.5;
 
   //////////////////////////////////////////////////
   void SetMaxFriction(double _maxFriction)
@@ -233,12 +234,12 @@ namespace usd
 
           // ODE mu/mu2 are per-direction, PhysX is isotropic: use mu for
           // both. Clamp ODE's "no slip" values (e.g. 100), which oscillate.
-          const auto friction = static_cast<float>(
+          const auto mu = static_cast<float>(
             std::min(ode->Mu(), gMaxFriction));
 
           usdMaterialPrim.CreateAttribute(
             pxr::TfToken("physics:dynamicFriction"),
-            pxr::SdfValueTypeNames->Float, false).Set(friction);
+            pxr::SdfValueTypeNames->Float, false).Set(mu);
 
           // sdf::Surface has no bounce accessor, read the element instead
           double restitution = 0.0;
@@ -255,7 +256,7 @@ namespace usd
 
           usdMaterialPrim.CreateAttribute(
             pxr::TfToken("physics:staticFriction"),
-            pxr::SdfValueTypeNames->Float, false).Set(friction);
+            pxr::SdfValueTypeNames->Float, false).Set(mu);
 
           usdMaterialPrim.CreateAttribute(
             pxr::TfToken("physXMaterial:frictionCombineMode"),

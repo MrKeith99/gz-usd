@@ -78,13 +78,13 @@ static float GetFloat(const pxr::UsdPrim &_prim, const char *_name)
 TEST(UsdCollision, Restitution)
 {
   auto stage = pxr::UsdStage::CreateInMemory();
-  auto prim = ParseCollisionMaterial(stage, 0.5, 0.9,
+  auto prim = ParseCollisionMaterial(stage, 0.4, 0.9,
     "<bounce><restitution_coefficient>0.3</restitution_coefficient></bounce>");
   ASSERT_TRUE(prim);
   EXPECT_FLOAT_EQ(0.3f, GetFloat(prim, "physics:restitution"));
   // Both frictions come from mu, mu2 is ignored
-  EXPECT_FLOAT_EQ(0.5f, GetFloat(prim, "physics:staticFriction"));
-  EXPECT_FLOAT_EQ(0.5f, GetFloat(prim, "physics:dynamicFriction"));
+  EXPECT_FLOAT_EQ(0.4f, GetFloat(prim, "physics:staticFriction"));
+  EXPECT_FLOAT_EQ(0.4f, GetFloat(prim, "physics:dynamicFriction"));
 
   // Restitution defaults to 0 without a bounce element
   auto stage2 = pxr::UsdStage::CreateInMemory();
@@ -96,12 +96,12 @@ TEST(UsdCollision, Restitution)
 /////////////////////////////////////////////////
 TEST(UsdCollision, MaxFriction)
 {
-  // Default maximum is 1.0
+  // Default maximum is 0.5
   auto stage = pxr::UsdStage::CreateInMemory();
   auto prim = ParseCollisionMaterial(stage, 100, 50, "");
   ASSERT_TRUE(prim);
-  EXPECT_FLOAT_EQ(1.0f, GetFloat(prim, "physics:staticFriction"));
-  EXPECT_FLOAT_EQ(1.0f, GetFloat(prim, "physics:dynamicFriction"));
+  EXPECT_FLOAT_EQ(0.5f, GetFloat(prim, "physics:staticFriction"));
+  EXPECT_FLOAT_EQ(0.5f, GetFloat(prim, "physics:dynamicFriction"));
 
   gz::usd::SetMaxFriction(2.5);
   auto stage2 = pxr::UsdStage::CreateInMemory();
@@ -115,5 +115,5 @@ TEST(UsdCollision, MaxFriction)
   auto prim3 = ParseCollisionMaterial(stage3, 0.4, 50, "");
   ASSERT_TRUE(prim3);
   EXPECT_FLOAT_EQ(0.4f, GetFloat(prim3, "physics:dynamicFriction"));
-  gz::usd::SetMaxFriction(1.0);
+  gz::usd::SetMaxFriction(0.5);
 }

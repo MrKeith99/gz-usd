@@ -42,7 +42,8 @@ namespace gz
   {
     /// \brief Set the maximum friction coefficient exported to USD. Larger
     /// values, e.g. ODE's "no slip" mu=100, are clamped to it.
-    /// \param[in] _maxFriction Maximum friction. 1.0 by default.
+    /// \param[in] _maxFriction Maximum friction. 0.5 by default, the friction
+    /// of Isaac Lab's default ground plane.
     void GZ_USD_VISIBLE SetMaxFriction(double _maxFriction);
 
     /// \brief Parse an SDF collision into a USD stage.

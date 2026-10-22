@@ -154,11 +154,12 @@ TEST(check_cmd_model, GZ_UTILS_TEST_DISABLED_ON_WIN32(SDF))
     getAttr(materialPhysicsPrim, "physics:density", floatAttrVal);
     EXPECT_FLOAT_EQ(floatAttrVal, 1.0f);
     getAttr(materialPhysicsPrim, "physics:dynamicFriction", floatAttrVal);
-    EXPECT_FLOAT_EQ(floatAttrVal, 0.6f);
+    // mu 0.6, clamped to the default maximum
+    EXPECT_FLOAT_EQ(floatAttrVal, 0.5f);
     getAttr(materialPhysicsPrim, "physics:restitution", floatAttrVal);
     EXPECT_FLOAT_EQ(floatAttrVal, 0.0f);
     getAttr(materialPhysicsPrim, "physics:staticFriction", floatAttrVal);
-    EXPECT_FLOAT_EQ(floatAttrVal, 0.6f);
+    EXPECT_FLOAT_EQ(floatAttrVal, 0.5f);
     pxr::TfToken tokenAttrVal;
     getAttr(materialPhysicsPrim, "physXMaterial:frictionCombineMode",
         tokenAttrVal);

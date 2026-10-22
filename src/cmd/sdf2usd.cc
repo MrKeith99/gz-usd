@@ -69,7 +69,7 @@ struct Options
   double lightIntensityScale{1.0};
 
   /// \brief Maximum friction coefficient exported to USD
-  double maxFriction{1.0};
+  double maxFriction{0.5};
 };
 
 //////////////////////////////////////////////////
@@ -426,7 +426,8 @@ void addFlags(CLI::App &_app)
   _app.add_option("--max-friction",
     opt->maxFriction,
     "Maximum friction coefficient. Larger values, e.g. ODE's \"no slip\" "
-    "mu=100, are clamped to it. Defaults to 1.0.");
+    "mu=100, are clamped to it. Defaults to 0.5, the friction of Isaac "
+    "Lab's default ground plane.");
 
   // Join keeps every occurrence to one value so that the positional
   // arguments are not swallowed. Values are joined with ':'.
