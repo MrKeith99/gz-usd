@@ -40,6 +40,11 @@ namespace gz
   //
   namespace usd
   {
+    /// \brief Set the maximum friction coefficient exported to USD. Larger
+    /// values, e.g. ODE's "no slip" mu=100, are clamped to it.
+    /// \param[in] _maxFriction Maximum friction. 1.0 by default.
+    void GZ_USD_VISIBLE SetMaxFriction(double _maxFriction);
+
     /// \brief Parse an SDF collision into a USD stage.
     /// \param[in] _collision The SDF collision to parse.
     /// \param[in] _stage The stage that should contain the USD representation

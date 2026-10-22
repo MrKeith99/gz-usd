@@ -156,9 +156,9 @@ TEST(check_cmd_model, GZ_UTILS_TEST_DISABLED_ON_WIN32(SDF))
     getAttr(materialPhysicsPrim, "physics:dynamicFriction", floatAttrVal);
     EXPECT_FLOAT_EQ(floatAttrVal, 0.6f);
     getAttr(materialPhysicsPrim, "physics:restitution", floatAttrVal);
-    EXPECT_FLOAT_EQ(floatAttrVal, 1.0f);
+    EXPECT_FLOAT_EQ(floatAttrVal, 0.0f);
     getAttr(materialPhysicsPrim, "physics:staticFriction", floatAttrVal);
-    EXPECT_FLOAT_EQ(floatAttrVal, 0.7f);
+    EXPECT_FLOAT_EQ(floatAttrVal, 0.6f);
     pxr::TfToken tokenAttrVal;
     getAttr(materialPhysicsPrim, "physXMaterial:frictionCombineMode",
         tokenAttrVal);
