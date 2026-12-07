@@ -64,7 +64,9 @@
 #include "sdf/Cylinder.hh"
 #include "sdf/Geometry.hh"
 #include "sdf/Link.hh"
+#include "sdf/Material.hh"
 #include "sdf/Mesh.hh"
+#include "sdf/Pbr.hh"
 #include "sdf/Sphere.hh"
 #include "sdf/Visual.hh"
 
@@ -460,6 +462,54 @@ void GetInertial(
 }
 
 //////////////////////////////////////////////////
+/// \brief Material of an exported mesh: the SDF material, with its PBR
+/// albedo map as the texture image, which mesh formats carry (a consumer
+/// that reads the mesh alone then keeps the texture)
+/// \param[in] _material SDF material of the visual
+/// \return The mesh material
+std::shared_ptr<common::Material> MeshMaterial(const sdf::Material &_material)
+{
+  auto out = std::make_shared<common::Material>();
+  convert(_material, *out);
+  const auto *pbr = _material.PbrMaterial();
+  const auto *workflow =
+    pbr ? pbr->Workflow(sdf::PbrWorkflowType::METAL) : nullptr;
+  if (out->TextureImage().empty() && workflow &&
+      !workflow->AlbedoMap().empty() &&
+      common::exists(workflow->AlbedoMap()))
+  {
+    out->SetTextureImage(common::absPath(workflow->AlbedoMap()));
+  }
+  return out;
+}
+
+//////////////////////////////////////////////////
+/// \brief Export a mesh to COLLADA
+/// A textured mesh is exported with its textures, in the exporter's layout
+/// (<path>/meshes/<name>.dae and <path>/materials/textures/), so the file
+/// carries its texture for any consumer.
+/// \param[in] _mesh Mesh to export
+/// \param[in] _path Path of the export, without extension
+/// \return Path of the COLLADA file
+std::string ExportMesh(const common::Mesh &_mesh, const std::string &_path)
+{
+  bool textured = false;
+  for (unsigned int i = 0; i < _mesh.MaterialCount(); ++i)
+  {
+    const auto material = _mesh.MaterialByIndex(i);
+    textured = textured || (material && !material->TextureImage().empty());
+  }
+  common::ColladaExporter exporter;
+  exporter.Export(&_mesh, _path, textured);
+  if (textured)
+  {
+    return common::joinPaths(
+      _path, "meshes", common::basename(_path)) + ".dae";
+  }
+  return _path + ".dae";
+}
+
+//////////////////////////////////////////////////
 /// \brief Create the directory based on the USD path
 /// \param[in] _primPath Reference to the USD prim
 /// \return A string with the path
@@ -549,8 +599,7 @@ int ParseMeshSubGeom(const pxr::UsdPrim &_prim,
       if (it != _usdData.Materials().end())
       {
         std::shared_ptr<gz::common::Material> matCommon =
-          std::make_shared<gz::common::Material>();
-        convert(it->second, *matCommon.get());
+          MeshMaterial(it->second);
         meshSubset.AddMaterial(matCommon);
         subMeshSubset.SetMaterialIndex(meshSubset.MaterialCount() - 1);
       }
@@ -586,17 +635,15 @@ int ParseMeshSubGeom(const pxr::UsdPrim &_prim,
       std::string directoryMesh = directoryFromUSDPath(childPathName) +
         childPathName;
 
+      std::string meshFile = gz::common::joinPaths(directoryMesh,
+          gz::common::basename(directoryMesh)) + ".dae";
       if (gz::common::createDirectories(directoryMesh))
       {
-        directoryMesh = gz::common::joinPaths(directoryMesh,
-          gz::common::basename(directoryMesh));
-
-        // Export with extension
-        gz::common::ColladaExporter exporter;
-        exporter.Export(&meshSubset, directoryMesh, false);
+        meshFile = ExportMesh(meshSubset, gz::common::joinPaths(
+          directoryMesh, gz::common::basename(directoryMesh)));
       }
-      _meshGeom.SetFilePath(directoryMesh + ".dae");
-      _meshGeom.SetUri(directoryMesh + ".dae");
+      _meshGeom.SetFilePath(meshFile);
+      _meshGeom.SetUri(meshFile);
 
       geomSubset.SetMeshShape(_meshGeom);
       visSubset.SetName("mesh_subset_" + std::to_string(numSubMeshes));
@@ -728,16 +775,8 @@ gz::usd::UsdErrors ParseMesh(
 
   std::string directoryMesh = directoryFromUSDPath(primName) + primName;
 
-  meshGeom.SetFilePath(
-    gz::common::joinPaths(
-      directoryMesh, gz::common::basename(directoryMesh)) + ".dae");
-
-  meshGeom.SetUri(meshGeom.FilePath());
-
   int numSubMeshes = ParseMeshSubGeom(
     _prim, _link, subMesh, meshGeom, _scale, _usdData);
-
-  _geom.SetMeshShape(meshGeom);
 
   if (numSubMeshes == 0)
   {
@@ -747,11 +786,22 @@ gz::usd::UsdErrors ParseMesh(
     {
       _vis.SetMaterial(it->second);
       std::shared_ptr<gz::common::Material> matCommon =
-        std::make_shared<gz::common::Material>();
-      convert(it->second, *matCommon.get());
+        MeshMaterial(it->second);
       mesh.AddMaterial(matCommon);
       subMesh.SetMaterialIndex(mesh.MaterialCount() - 1);
     }
+
+    mesh.AddSubMesh(subMesh);
+    std::string meshFile = gz::common::joinPaths(
+        directoryMesh, gz::common::basename(directoryMesh)) + ".dae";
+    if (gz::common::createDirectories(directoryMesh))
+    {
+      meshFile = ExportMesh(mesh, gz::common::joinPaths(
+        directoryMesh, gz::common::basename(directoryMesh)));
+    }
+    meshGeom.SetFilePath(meshFile);
+    meshGeom.SetUri(meshFile);
+    _geom.SetMeshShape(meshGeom);
 
     std::string primNameStr = _prim.GetPath().GetName();
     _vis.SetName(primNameStr + "_visual");
@@ -759,17 +809,10 @@ gz::usd::UsdErrors ParseMesh(
     _vis.SetGeom(_geom);
 
     _link->AddVisual(_vis);
-
-    mesh.AddSubMesh(subMesh);
-
-    if (gz::common::createDirectories(directoryMesh))
-    {
-      directoryMesh = gz::common::joinPaths(
-        directoryMesh, gz::common::basename(directoryMesh));
-      // Export with extension
-      gz::common::ColladaExporter exporter;
-      exporter.Export(&mesh, directoryMesh, false);
-    }
+  }
+  else
+  {
+    _geom.SetMeshShape(meshGeom);
   }
 
   return errors;
