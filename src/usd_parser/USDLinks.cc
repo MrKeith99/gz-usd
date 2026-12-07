@@ -42,6 +42,7 @@
 #include "pxr/usd/usdPhysics/meshCollisionAPI.h"
 #include "pxr/usd/usdPhysics/collisionAPI.h"
 #include "pxr/usd/usdPhysics/massAPI.h"
+#include "pxr/usd/usdPhysics/materialAPI.h"
 #include <pxr/usd/usdPhysics/rigidBodyAPI.h>
 #include <pxr/usd/usdShade/materialBindingAPI.h>
 #pragma pop_macro ("__DEPRECATED")
@@ -68,6 +69,7 @@
 #include "sdf/Mesh.hh"
 #include "sdf/Pbr.hh"
 #include "sdf/Sphere.hh"
+#include "sdf/Surface.hh"
 #include "sdf/Visual.hh"
 
 #include "polygon_helper.hh"
@@ -1190,6 +1192,33 @@ gz::usd::UsdErrors ParseUSDLinks(
           _prim, _usdData, pose, scale, pxr::TfStringify(_prim.GetPath()));
         col.SetRawPose(pose);
         col.SetGeom(colGeom);
+      }
+
+      // Friction of the bound UsdPhysics material (ODE and Bullet): the
+      // dynamic coefficient, as sdf2usd writes ODE mu to both coefficients
+      const pxr::UsdShadeMaterial physicsMaterial =
+        pxr::UsdShadeMaterialBindingAPI(_prim).ComputeBoundMaterial(
+          pxr::TfToken("physics"));
+      if (physicsMaterial &&
+          physicsMaterial.GetPrim().HasAPI<pxr::UsdPhysicsMaterialAPI>())
+      {
+        float mu = 0;
+        if (pxr::UsdPhysicsMaterialAPI(physicsMaterial.GetPrim())
+              .GetDynamicFrictionAttr().Get(&mu))
+        {
+          sdf::ODE ode;
+          ode.SetMu(mu);
+          ode.SetMu2(mu);
+          sdf::BulletFriction bullet;
+          bullet.SetFriction(mu);
+          bullet.SetFriction2(mu);
+          sdf::Friction friction;
+          friction.SetODE(ode);
+          friction.SetBulletFriction(bullet);
+          sdf::Surface surface;
+          surface.SetFriction(friction);
+          col.SetSurface(surface);
+        }
       }
 
       _link->AddCollision(col);

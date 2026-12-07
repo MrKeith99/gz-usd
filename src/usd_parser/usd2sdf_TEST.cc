@@ -34,6 +34,7 @@
 #include "sdf/Mesh.hh"
 #include "sdf/Model.hh"
 #include "sdf/Root.hh"
+#include "sdf/Surface.hh"
 #include "sdf/World.hh"
 #include "test_config.h"
 #include "test_utils.hh"
@@ -224,6 +225,13 @@ TEST(check_cmd, GZ_UTILS_TEST_DISABLED_ON_WIN32(NestedRigidBody))
   ASSERT_NE(nullptr, box->Geom()->MeshShape());
   EXPECT_EQ(sdf::MeshOptimization::CONVEX_HULL,
       box->Geom()->MeshShape()->Optimization());
+
+  // dynamic friction of the bound physics material
+  ASSERT_NE(nullptr, box->Surface());
+  ASSERT_NE(nullptr, box->Surface()->Friction());
+  ASSERT_NE(nullptr, box->Surface()->Friction()->ODE());
+  EXPECT_NEAR(0.7, box->Surface()->Friction()->ODE()->Mu(), 1e-6);
+  EXPECT_NEAR(0.7, box->Surface()->Friction()->ODE()->Mu2(), 1e-6);
 
   // Mass of both colliders: the box's inertia from its closed mesh (2 kg,
   // 0.2 x 0.4 x 0.6 m at (0.1, 0, 0)), the handle's as authored (1 kg at

@@ -7,11 +7,22 @@
 
 # A rigid body below the model prim (as in NVIDIA SimReady packages): the mass
 # is on the colliders (UsdPhysics MassAPI), one collider is instanced, and the
-# body has a grasp annotation curve.
+# body has a grasp annotation curve. The box is bound to a physics material.
 def Xform "asset" (
     kind = "component"
 )
 {
+    def Scope "PhysicsMaterials"
+    {
+        def Material "rubber" (
+            prepend apiSchemas = ["PhysicsMaterialAPI"]
+        )
+        {
+            float physics:dynamicFriction = 0.7
+            float physics:staticFriction = 0.9
+        }
+    }
+
     def Scope "Geometry"
     {
         def Xform "body" (
@@ -24,12 +35,13 @@ def Xform "asset" (
             # Closed 0.2 x 0.4 x 0.6 box centered at (0.1, 0, 0), mass only:
             # its inertia comes from the mesh
             def Mesh "box" (
-                prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "PhysicsMassAPI"]
+                prepend apiSchemas = ["MaterialBindingAPI", "PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "PhysicsMassAPI"]
             )
             {
                 int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
                 int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 2, 3, 7, 6, 0, 4, 7, 3, 1, 2, 6, 5]
                 point3f[] points = [(0, -0.2, -0.3), (0.2, -0.2, -0.3), (0.2, 0.2, -0.3), (0, 0.2, -0.3), (0, -0.2, 0.3), (0.2, -0.2, 0.3), (0.2, 0.2, 0.3), (0, 0.2, 0.3)]
+                rel material:binding:physics = </asset/PhysicsMaterials/rubber>
                 uniform token physics:approximation = "convexHull"
                 float physics:mass = 2
             }
