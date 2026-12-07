@@ -99,7 +99,9 @@ namespace usd
     // the key is the name of the link and the value is the scale value
     std::map<std::string, math::Vector3d> linkScaleMap;
 
-    auto range = pxr::UsdPrimRange::Stage(reference);
+    // Instance proxies: geometry of instanceable prims lives in prototypes.
+    auto range = pxr::UsdPrimRange::Stage(
+      reference, pxr::UsdTraverseInstanceProxies());
     for (const auto &prim : range)
     {
       // Skip materials, the data is already available in the USDData class
