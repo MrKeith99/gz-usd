@@ -102,5 +102,10 @@ class Xform "HandlePrototype"
         point3f physics:centerOfMass = (0, 0, 0)
         float3 physics:diagonalInertia = (0.01, 0.02, 0.03)
         float physics:mass = 1
+        # one texture coordinate per face corner, indexed
+        texCoord2f[] primvars:st = [(0, 0), (1, 0), (1, 1), (0, 1)] (
+            interpolation = "faceVarying"
+        )
+        int[] primvars:st:indices = [0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3, 0, 1, 2, 3]
     }
 }

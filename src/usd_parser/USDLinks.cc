@@ -17,6 +17,7 @@
 
 #include "USDLinks.hh"
 
+#include <algorithm>
 #include <array>
 #include <map>
 #include <memory>
@@ -35,6 +36,7 @@
 #include <pxr/usd/usdGeom/cylinder.h>
 #include <pxr/usd/usdGeom/gprim.h>
 #include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/primvarsAPI.h>
 #include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/subset.h>
@@ -565,6 +567,8 @@ std::string ParseMaterialName(const pxr::UsdPrim &_prim)
 /// \param[in] _prim Reference to the USD prim
 /// \param[in] _link Current link
 /// \param[in] _subMesh submesh to add the subsets
+/// \param[in] _faceTriangles First triangle of each face of _subMesh, and
+/// the triangle count at the end
 /// \param[in] _meshGeom Mesh geom
 /// \param[inout] _scale scale mesh
 /// \param[in] _usdData metadata of the USD file
@@ -572,6 +576,7 @@ std::string ParseMaterialName(const pxr::UsdPrim &_prim)
 int ParseMeshSubGeom(const pxr::UsdPrim &_prim,
   sdf::Link *_link,
   gz::common::SubMesh &_subMesh,
+  const std::vector<unsigned int> &_faceTriangles,
   sdf::Mesh &_meshGeom,
   math::Vector3d &_scale,
   const USDData &_usdData)
@@ -608,11 +613,18 @@ int ParseMeshSubGeom(const pxr::UsdPrim &_prim,
       pxr::VtIntArray faceVertexIndices;
       child.GetAttribute(pxr::TfToken("indices")).Get(&faceVertexIndices);
 
-      for (unsigned int i = 0; i < faceVertexIndices.size(); ++i)
+      // The subset lists faces; a face has one triangle per corner past two
+      for (const int face : faceVertexIndices)
       {
-        subMeshSubset.AddIndex(_subMesh.Index(faceVertexIndices[i] * 3));
-        subMeshSubset.AddIndex(_subMesh.Index(faceVertexIndices[i] * 3 + 1));
-        subMeshSubset.AddIndex(_subMesh.Index(faceVertexIndices[i] * 3 + 2));
+        if (face < 0 || face + 1 >= static_cast<int>(_faceTriangles.size()))
+          continue;
+        for (unsigned int t = _faceTriangles[face];
+             t < _faceTriangles[face + 1]; ++t)
+        {
+          subMeshSubset.AddIndex(_subMesh.Index(t * 3));
+          subMeshSubset.AddIndex(_subMesh.Index(t * 3 + 1));
+          subMeshSubset.AddIndex(_subMesh.Index(t * 3 + 2));
+        }
       }
 
       for (unsigned int i = 0; i < _subMesh.VertexCount(); ++i)
@@ -707,14 +719,64 @@ gz::usd::UsdErrors ParseMesh(
   pxr::VtArray<pxr::GfVec2f> textCoords;
   _prim.GetAttribute(pxr::TfToken("faceVertexCounts")).Get(&faceVertexCounts);
   _prim.GetAttribute(pxr::TfToken("faceVertexIndices")).Get(&faceVertexIndices);
-  _prim.GetAttribute(pxr::TfToken("normals")).Get(&normals);
   _prim.GetAttribute(pxr::TfToken("points")).Get(&points);
-  _prim.GetAttribute(pxr::TfToken("primvars:st")).Get(&textCoords);
 
-  if (textCoords.size() == 0)
+  // Texture coordinates and normals with their primvar indices resolved, per
+  // point (vertex, varying), per face (uniform) or per face corner
+  // (faceVarying, as exported by most DCC tools)
+  const pxr::UsdGeomPrimvarsAPI primvars(_prim);
+  pxr::UsdGeomPrimvar stPrimvar = primvars.GetPrimvar(pxr::TfToken("st"));
+  if (!stPrimvar || !stPrimvar.HasValue())
+    stPrimvar = primvars.GetPrimvar(pxr::TfToken("st_0"));
+  pxr::TfToken stInterpolation;
+  if (stPrimvar && stPrimvar.ComputeFlattened(&textCoords))
+    stInterpolation = stPrimvar.GetInterpolation();
+  pxr::TfToken normalsInterpolation;
+  const pxr::UsdGeomPrimvar normalsPrimvar =
+    primvars.GetPrimvar(pxr::TfToken("normals"));
+  if (normalsPrimvar && normalsPrimvar.HasValue() &&
+      normalsPrimvar.ComputeFlattened(&normals))
   {
-    _prim.GetAttribute(pxr::TfToken("primvars:st_0")).Get(&textCoords);
+    normalsInterpolation = normalsPrimvar.GetInterpolation();
   }
+  else if (pxr::UsdGeomMesh(_prim).GetNormalsAttr().Get(&normals))
+  {
+    normalsInterpolation = pxr::UsdGeomMesh(_prim).GetNormalsInterpolation();
+  }
+
+  // Which value of an array a face corner takes, or -1 when the array does
+  // not match its interpolation
+  const size_t nCorners = faceVertexIndices.size();
+  auto valueIndex = [&](const pxr::TfToken &_interpolation, size_t _size,
+      size_t _corner, size_t _face) -> int64_t
+  {
+    if (_interpolation == pxr::UsdGeomTokens->faceVarying &&
+        _size == nCorners)
+      return static_cast<int64_t>(_corner);
+    if (_interpolation == pxr::UsdGeomTokens->uniform &&
+        _size == faceVertexCounts.size())
+      return static_cast<int64_t>(_face);
+    if ((_interpolation == pxr::UsdGeomTokens->vertex ||
+         _interpolation == pxr::UsdGeomTokens->varying) &&
+        _size == points.size() &&
+        faceVertexIndices[_corner] < static_cast<int>(_size))
+      return faceVertexIndices[_corner];
+    return -1;
+  };
+  auto perPoint = [&](const pxr::TfToken &_interpolation, size_t _size)
+  {
+    return (_interpolation == pxr::UsdGeomTokens->vertex ||
+            _interpolation == pxr::UsdGeomTokens->varying) &&
+           _size == points.size();
+  };
+  const bool hasST = !textCoords.empty() &&
+    valueIndex(stInterpolation, textCoords.size(), 0, 0) >= 0;
+  const bool hasNormals = !normals.empty() &&
+    valueIndex(normalsInterpolation, normals.size(), 0, 0) >= 0;
+  // A vertex per face corner unless every attribute is per point
+  const bool perCorner =
+    (hasST && !perPoint(stInterpolation, textCoords.size())) ||
+    (hasNormals && !perPoint(normalsInterpolation, normals.size()));
 
   std::vector<unsigned int> indexes;
   errors = PolygonToTriangles(
@@ -727,26 +789,65 @@ gz::usd::UsdErrors ParseMesh(
     return errors;
   }
 
-  for (unsigned int i = 0; i < indexes.size(); ++i)
-  {
-    subMesh.AddIndex(indexes[i]);
-  }
+  // First triangle of each face (fan triangulation, as PolygonToTriangles)
+  std::vector<unsigned int> faceTriangles{0};
+  for (const int count : faceVertexCounts)
+    faceTriangles.push_back(faceTriangles.back() + std::max(count - 2, 0));
 
-  for (const auto & textCoord : textCoords)
+  if (perCorner)
   {
-    subMesh.AddTexCoord(textCoord[0], (1 - textCoord[1]));
+    size_t corner = 0;
+    for (size_t face = 0; face < faceVertexCounts.size(); ++face)
+    {
+      const size_t first = corner;
+      for (int k = 0; k < faceVertexCounts[face]; ++k, ++corner)
+      {
+        const auto &point = points[faceVertexIndices[corner]];
+        subMesh.AddVertex(
+          math::Vector3d(point[0], point[1], point[2]) * metersPerUnit);
+        if (hasST)
+        {
+          const auto &uv = textCoords[valueIndex(
+            stInterpolation, textCoords.size(), corner, face)];
+          subMesh.AddTexCoord(uv[0], 1 - uv[1]);
+        }
+        if (hasNormals)
+        {
+          const auto &n = normals[valueIndex(
+            normalsInterpolation, normals.size(), corner, face)];
+          subMesh.AddNormal(n[0], n[1], n[2]);
+        }
+      }
+      for (size_t i = first + 2; i < corner; ++i)
+      {
+        subMesh.AddIndex(static_cast<unsigned int>(first));
+        subMesh.AddIndex(static_cast<unsigned int>(i - 1));
+        subMesh.AddIndex(static_cast<unsigned int>(i));
+      }
+    }
   }
-
-  for (const auto & point : points)
+  else
   {
-    math::Vector3d v =
-      math::Vector3d(point[0], point[1], point[2]) * metersPerUnit;
-    subMesh.AddVertex(v);
-  }
-
-  for (const auto & normal : normals)
-  {
-    subMesh.AddNormal(normal[0], normal[1], normal[2]);
+    for (unsigned int i = 0; i < indexes.size(); ++i)
+    {
+      subMesh.AddIndex(indexes[i]);
+    }
+    for (const auto & point : points)
+    {
+      math::Vector3d v =
+        math::Vector3d(point[0], point[1], point[2]) * metersPerUnit;
+      subMesh.AddVertex(v);
+    }
+    if (hasST)
+    {
+      for (const auto & textCoord : textCoords)
+        subMesh.AddTexCoord(textCoord[0], (1 - textCoord[1]));
+    }
+    if (hasNormals)
+    {
+      for (const auto & normal : normals)
+        subMesh.AddNormal(normal[0], normal[1], normal[2]);
+    }
   }
 
   sdf::Mesh meshGeom;
@@ -780,7 +881,7 @@ gz::usd::UsdErrors ParseMesh(
   std::string directoryMesh = directoryFromUSDPath(primName) + primName;
 
   int numSubMeshes = ParseMeshSubGeom(
-    _prim, _link, subMesh, meshGeom, _scale, _usdData);
+    _prim, _link, subMesh, faceTriangles, meshGeom, _scale, _usdData);
 
   // Without subsets the whole mesh is the visual, with its material
   if (numSubMeshes == 0)
