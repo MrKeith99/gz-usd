@@ -39,6 +39,7 @@
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/subset.h>
 #include <pxr/usd/usdGeom/xformCache.h>
+#include "pxr/usd/usdPhysics/meshCollisionAPI.h"
 #include "pxr/usd/usdPhysics/collisionAPI.h"
 #include "pxr/usd/usdPhysics/massAPI.h"
 #include <pxr/usd/usdPhysics/rigidBodyAPI.h>
@@ -1104,6 +1105,29 @@ gz::usd::UsdErrors ParseUSDLinks(
           return errors;
         }
         col.SetRawPose(poseTmp);
+        // UsdPhysics mesh approximation of a dynamic collider: gz-sim builds
+        // the same convex shapes (a triangle mesh is not a dynamic collider
+        // in PhysX either)
+        pxr::TfToken approximation;
+        if (_prim.HasAPI<pxr::UsdPhysicsMeshCollisionAPI>() &&
+            RigidBodyOf(_prim) &&
+            pxr::UsdPhysicsMeshCollisionAPI(_prim).GetApproximationAttr().Get(
+              &approximation) && colGeom.MeshShape())
+        {
+          sdf::Mesh meshShape = *colGeom.MeshShape();
+          if (approximation == pxr::UsdPhysicsTokens->convexHull)
+          {
+            meshShape.SetOptimization(sdf::MeshOptimization::CONVEX_HULL);
+          }
+          else if (approximation ==
+                     pxr::UsdPhysicsTokens->convexDecomposition ||
+                   approximation == pxr::TfToken("sdf"))
+          {
+            meshShape.SetOptimization(
+              sdf::MeshOptimization::CONVEX_DECOMPOSITION);
+          }
+          colGeom.SetMeshShape(meshShape);
+        }
         col.SetGeom(colGeom);
       }
       else if (primType == "Plane")
