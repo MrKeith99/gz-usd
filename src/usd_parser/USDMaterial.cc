@@ -15,6 +15,7 @@
  *
 */
 
+#include <filesystem>
 #include <string>
 #include "USDMaterial.hh"
 
@@ -103,6 +104,37 @@ namespace gz
     return errors;
   }
 
+  /// \brief Copy a texture next to the output, where the material refers
+  /// to it.
+  /// The source is the resolved asset path, else a file with the same name in
+  /// the search paths. A relative asset path is kept; an absolute one (for
+  /// example in a flattened stage) becomes materials/textures/<file name>.
+  /// \param[in] _asset Texture asset path of the shader input
+  /// \param[out] _dest Path the material should use
+  /// \return A list of gz::usd::UsdErrors, empty when the copy succeeded
+  gz::usd::UsdErrors copyTexture(const pxr::SdfAssetPath &_asset,
+      std::string &_dest)
+  {
+    const std::string authored = _asset.GetAssetPath();
+    std::string source = _asset.GetResolvedPath();
+    if (source.empty() || !gz::common::exists(source))
+      source = gz::common::findFile(gz::common::basename(authored), false);
+    if (gz::common::isRelativePath(authored))
+      _dest = authored;
+    else
+      _dest = gz::common::joinPaths(
+        "materials", "textures", gz::common::basename(authored));
+    // Materials sharing a texture refer to one copy
+    std::error_code ec;
+    if (gz::common::exists(_dest) && gz::common::exists(source) &&
+        std::filesystem::file_size(_dest, ec) ==
+        std::filesystem::file_size(source, ec) && !ec)
+    {
+      return {};
+    }
+    return copyFile(source, _dest);
+  }
+
   /// \brief Helper method for getting an asset path
   /// \param[in] _tokenName Name of the asset
   /// \param[in] _shader Shader that holds the desired asset
@@ -184,12 +216,8 @@ namespace gz
             {
               pxr::SdfAssetPath materialPath =
                 assetPath(pxr::TfToken("diffuse_texture"), variantShader);
-              std::string fullAlbedoName =
-                gz::common::findFile(gz::common::basename(
-                  materialPath.GetAssetPath()), false);
-              std::string dest = materialPath.GetAssetPath();
-              gz::usd::UsdErrors errorCopy = copyFile(
-                fullAlbedoName, dest);
+              std::string dest;
+              auto errorCopy = copyTexture(materialPath, dest);
               if (!errorCopy.empty())
               {
                 errors.insert(errors.end(), errorCopy.begin(), errorCopy.end());
@@ -208,11 +236,8 @@ namespace gz
             {
               pxr::SdfAssetPath materialPath =
                 assetPath(pxr::TfToken("normalmap_texture"), variantShader);
-              std::string fullNormalName =
-                gz::common::findFile(gz::common::basename(
-                  materialPath.GetAssetPath()), false);
-              std::string dest = materialPath.GetAssetPath();
-              auto errorCopy = copyFile(fullNormalName, dest);
+              std::string dest;
+              auto errorCopy = copyTexture(materialPath, dest);
               if (!errorCopy.empty())
               {
                 errors.insert(errors.end(), errorCopy.begin(), errorCopy.end());
@@ -225,11 +250,8 @@ namespace gz
             {
               pxr::SdfAssetPath materialPath = assetPath(
                   pxr::TfToken("reflectionroughness_texture"), variantShader);
-              std::string fullRoughnessName =
-                gz::common::findFile(gz::common::basename(
-                  materialPath.GetAssetPath()), false);
-              std::string dest = materialPath.GetAssetPath();
-              auto errorCopy = copyFile(fullRoughnessName, dest);
+              std::string dest;
+              auto errorCopy = copyTexture(materialPath, dest);
               if (!errorCopy.empty())
               {
                 errors.insert(errors.end(), errorCopy.begin(), errorCopy.end());
@@ -242,11 +264,8 @@ namespace gz
             {
               pxr::SdfAssetPath materialPath = assetPath(
                   pxr::TfToken("metallic_texture"), variantShader);
-              std::string fullMetalnessName =
-                gz::common::findFile(gz::common::basename(
-                  materialPath.GetAssetPath()), false);
-              std::string dest = materialPath.GetAssetPath();
-              auto errorCopy = copyFile(fullMetalnessName, dest);
+              std::string dest;
+              auto errorCopy = copyTexture(materialPath, dest);
               if (!errorCopy.empty())
               {
                 errors.insert(errors.end(), errorCopy.begin(), errorCopy.end());
