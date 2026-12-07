@@ -642,10 +642,12 @@ int ParseMeshSubGeom(const pxr::UsdPrim &_prim,
         meshFile = ExportMesh(meshSubset, gz::common::joinPaths(
           directoryMesh, gz::common::basename(directoryMesh)));
       }
-      _meshGeom.SetFilePath(meshFile);
-      _meshGeom.SetUri(meshFile);
+      // The subset's own file; _meshGeom (the whole mesh) is left as is
+      sdf::Mesh subsetShape = _meshGeom;
+      subsetShape.SetFilePath(meshFile);
+      subsetShape.SetUri(meshFile);
 
-      geomSubset.SetMeshShape(_meshGeom);
+      geomSubset.SetMeshShape(subsetShape);
       visSubset.SetName("mesh_subset_" + std::to_string(numSubMeshes));
       visSubset.SetGeom(geomSubset);
 
@@ -778,6 +780,7 @@ gz::usd::UsdErrors ParseMesh(
   int numSubMeshes = ParseMeshSubGeom(
     _prim, _link, subMesh, meshGeom, _scale, _usdData);
 
+  // Without subsets the whole mesh is the visual, with its material
   if (numSubMeshes == 0)
   {
     std::string nameMaterial = ParseMaterialName(_prim);
@@ -790,29 +793,30 @@ gz::usd::UsdErrors ParseMesh(
       mesh.AddMaterial(matCommon);
       subMesh.SetMaterialIndex(mesh.MaterialCount() - 1);
     }
+  }
 
-    mesh.AddSubMesh(subMesh);
-    std::string meshFile = gz::common::joinPaths(
-        directoryMesh, gz::common::basename(directoryMesh)) + ".dae";
-    if (gz::common::createDirectories(directoryMesh))
-    {
-      meshFile = ExportMesh(mesh, gz::common::joinPaths(
-        directoryMesh, gz::common::basename(directoryMesh)));
-    }
-    meshGeom.SetFilePath(meshFile);
-    meshGeom.SetUri(meshFile);
-    _geom.SetMeshShape(meshGeom);
+  // The whole mesh is exported in any case: with subsets it is still the
+  // geometry of a collision, which used to get the last subset's file
+  mesh.AddSubMesh(subMesh);
+  std::string meshFile = gz::common::joinPaths(
+      directoryMesh, gz::common::basename(directoryMesh)) + ".dae";
+  if (gz::common::createDirectories(directoryMesh))
+  {
+    meshFile = ExportMesh(mesh, gz::common::joinPaths(
+      directoryMesh, gz::common::basename(directoryMesh)));
+  }
+  meshGeom.SetFilePath(meshFile);
+  meshGeom.SetUri(meshFile);
+  _geom.SetMeshShape(meshGeom);
 
+  if (numSubMeshes == 0)
+  {
     std::string primNameStr = _prim.GetPath().GetName();
     _vis.SetName(primNameStr + "_visual");
     _vis.SetRawPose(pose);
     _vis.SetGeom(_geom);
 
     _link->AddVisual(_vis);
-  }
-  else
-  {
-    _geom.SetMeshShape(meshGeom);
   }
 
   return errors;
