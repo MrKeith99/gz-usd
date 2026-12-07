@@ -17,6 +17,8 @@
 
 #include "USDLinks.hh"
 
+#include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <string>
@@ -27,13 +29,16 @@
 #undef __DEPRECATED
 #include <pxr/usd/kind/registry.h>
 #include <pxr/usd/usd/modelAPI.h>
+#include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/cone.h>
 #include <pxr/usd/usdGeom/cube.h>
 #include <pxr/usd/usdGeom/cylinder.h>
 #include <pxr/usd/usdGeom/gprim.h>
 #include <pxr/usd/usdGeom/mesh.h>
+#include <pxr/usd/usdGeom/metrics.h>
 #include <pxr/usd/usdGeom/sphere.h>
 #include <pxr/usd/usdGeom/subset.h>
+#include <pxr/usd/usdGeom/xformCache.h>
 #include "pxr/usd/usdPhysics/collisionAPI.h"
 #include "pxr/usd/usdPhysics/massAPI.h"
 #include <pxr/usd/usdPhysics/rigidBodyAPI.h>
@@ -43,11 +48,14 @@
 #include <gz/common/ColladaExporter.hh>
 #include <gz/common/Filesystem.hh>
 #include <gz/common/Material.hh>
+#include <gz/common/Console.hh>
 #include <gz/common/Mesh.hh>
+#include <gz/common/MeshManager.hh>
 #include <gz/common/SubMesh.hh>
 #include <gz/common/Util.hh>
 
 #include <gz/math/Inertial.hh>
+#include <gz/math/Matrix3.hh>
 
 #include "sdf/Box.hh"
 #include "sdf/Collision.hh"
@@ -87,6 +95,278 @@ static pxr::UsdPrim RigidBodyOf(const pxr::UsdPrim &_prim)
 }
 
 //////////////////////////////////////////////////
+/// \brief Volume, first and second moments of a solid (density 1)
+struct SolidMoments
+{
+  double volume{0};
+  math::Vector3d first{0, 0, 0};
+  /// \brief Covariance about the origin: integral of r r^T
+  math::Matrix3d second{math::Matrix3d::Zero};
+};
+
+//////////////////////////////////////////////////
+/// \brief Add the moments of the tetrahedron (origin, _a, _b, _c), signed by
+/// its orientation, so that a closed outward-wound surface sums to its solid
+static void AddTetrahedron(const math::Vector3d &_a, const math::Vector3d &_b,
+    const math::Vector3d &_c, SolidMoments &_m)
+{
+  const double det = _a.Dot(_b.Cross(_c));
+  _m.volume += det / 6.0;
+  _m.first += (_a + _b + _c) * (det / 24.0);
+  const std::array<math::Vector3d, 3> v{_a, _b, _c};
+  for (int i = 0; i < 3; ++i)
+  {
+    for (int j = 0; j < 3; ++j)
+    {
+      double sum = 0;
+      for (int k = 0; k < 3; ++k)
+      {
+        for (int l = 0; l < 3; ++l)
+          sum += (k == l ? 2.0 : 1.0) * v[k][i] * v[l][j];
+      }
+      _m.second(i, j) += det / 120.0 * sum;
+    }
+  }
+}
+
+//////////////////////////////////////////////////
+/// \brief Moments of the closed triangle surfaces in _subMeshes
+static SolidMoments MeshMoments(const std::vector<common::SubMesh> &_subMeshes)
+{
+  SolidMoments m;
+  for (const auto &sub : _subMeshes)
+  {
+    for (unsigned int i = 0; i + 2 < sub.IndexCount(); i += 3)
+    {
+      AddTetrahedron(sub.Vertex(sub.Index(i)), sub.Vertex(sub.Index(i + 1)),
+          sub.Vertex(sub.Index(i + 2)), m);
+    }
+  }
+  return m;
+}
+
+//////////////////////////////////////////////////
+/// \brief Whether a triangle soup encloses a volume: with vertices welded by
+/// position, every edge is shared by exactly two triangles
+static bool IsClosed(const common::SubMesh &_sub)
+{
+  std::map<std::array<int64_t, 3>, unsigned int> weld;
+  std::vector<unsigned int> id(_sub.VertexCount());
+  for (unsigned int i = 0; i < _sub.VertexCount(); ++i)
+  {
+    const auto &v = _sub.Vertex(i);
+    const std::array<int64_t, 3> key{std::llround(v.X() * 1e6),
+      std::llround(v.Y() * 1e6), std::llround(v.Z() * 1e6)};
+    id[i] = weld.emplace(key, static_cast<unsigned int>(weld.size()))
+      .first->second;
+  }
+  std::map<std::pair<unsigned int, unsigned int>, int> edges;
+  for (unsigned int i = 0; i + 2 < _sub.IndexCount(); i += 3)
+  {
+    for (int k = 0; k < 3; ++k)
+    {
+      unsigned int a = id[_sub.Index(i + k)];
+      unsigned int b = id[_sub.Index(i + (k + 1) % 3)];
+      if (a == b)
+        continue;
+      ++edges[{std::min(a, b), std::max(a, b)}];
+    }
+  }
+  for (const auto &e : edges)
+  {
+    if (e.second != 2)
+      return false;
+  }
+  return !edges.empty();
+}
+
+//////////////////////////////////////////////////
+/// \brief Inertial of a collider at _mass in its own frame, from its shape:
+/// primitive formulas, the mesh when it is closed, else the convex hulls of
+/// a convex decomposition of the mesh
+/// \return False when the shape gives no volume
+static bool ShapeInertial(const pxr::UsdPrim &_prim, double _mass,
+    double _metersPerUnit, math::Inertiald &_inertial)
+{
+  math::MassMatrix3d mm;
+  math::Pose3d pose;
+  const double s = _metersPerUnit;
+  if (_prim.IsA<pxr::UsdGeomSphere>())
+  {
+    double r = 1;
+    pxr::UsdGeomSphere(_prim).GetRadiusAttr().Get(&r);
+    if (!mm.SetFromSphere(_mass, r * s))
+      return false;
+  }
+  else if (_prim.IsA<pxr::UsdGeomCube>())
+  {
+    double size = 2;
+    pxr::UsdGeomCube(_prim).GetSizeAttr().Get(&size);
+    if (!mm.SetFromBox(_mass, math::Vector3d::One * size * s))
+      return false;
+  }
+  else if (_prim.IsA<pxr::UsdGeomCylinder>())
+  {
+    double r = 1, h = 2;
+    pxr::TfToken axis = pxr::UsdGeomTokens->z;
+    pxr::UsdGeomCylinder cyl(_prim);
+    cyl.GetRadiusAttr().Get(&r);
+    cyl.GetHeightAttr().Get(&h);
+    cyl.GetAxisAttr().Get(&axis);
+    math::Quaterniond rot;
+    if (axis == pxr::UsdGeomTokens->x)
+      rot = math::Quaterniond(0, GZ_PI_2, 0);
+    else if (axis == pxr::UsdGeomTokens->y)
+      rot = math::Quaterniond(-GZ_PI_2, 0, 0);
+    if (!mm.SetFromCylinderZ(_mass, h * s, r * s, rot))
+      return false;
+  }
+  else if (_prim.IsA<pxr::UsdGeomMesh>())
+  {
+    pxr::VtIntArray counts, indices;
+    pxr::VtArray<pxr::GfVec3f> points;
+    pxr::UsdGeomMesh mesh(_prim);
+    mesh.GetFaceVertexCountsAttr().Get(&counts);
+    mesh.GetFaceVertexIndicesAttr().Get(&indices);
+    mesh.GetPointsAttr().Get(&points);
+    common::SubMesh sub;
+    sub.SetPrimitiveType(common::SubMesh::TRIANGLES);
+    for (const auto &p : points)
+      sub.AddVertex(math::Vector3d(p[0], p[1], p[2]) * s);
+    size_t start = 0;
+    for (int n : counts)
+    {
+      for (int k = 1; k + 1 < n; ++k)
+      {
+        sub.AddIndex(indices[start]);
+        sub.AddIndex(indices[start + k]);
+        sub.AddIndex(indices[start + k + 1]);
+      }
+      start += n;
+    }
+    std::vector<common::SubMesh> solids;
+    if (IsClosed(sub))
+    {
+      solids.push_back(sub);
+    }
+    else
+    {
+      // An open surface (seams, missing caps) encloses no volume
+      solids = common::MeshManager::ConvexDecomposition(sub, 16u);
+      gzdbg << "Inertia of the open mesh [" << _prim.GetPath() << "] from "
+            << solids.size() << " convex hulls\n";
+    }
+    SolidMoments m = MeshMoments(solids);
+    if (m.volume < 0)
+    {
+      // inward winding
+      m.volume = -m.volume;
+      m.first = -m.first;
+      m.second = m.second * -1.0;
+    }
+    if (m.volume <= 1e-12)
+      return false;
+    const math::Vector3d com = m.first / m.volume;
+    // inertia about the origin, shifted to the center of mass
+    const double trace = m.second(0, 0) + m.second(1, 1) + m.second(2, 2);
+    math::Matrix3d moi = math::Matrix3d::Identity * trace - m.second;
+    const math::Matrix3d shift = math::Matrix3d::Identity * com.Dot(com) -
+      math::Matrix3d(com.X() * com.X(), com.X() * com.Y(), com.X() * com.Z(),
+                     com.Y() * com.X(), com.Y() * com.Y(), com.Y() * com.Z(),
+                     com.Z() * com.X(), com.Z() * com.Y(), com.Z() * com.Z());
+    moi = (moi - shift * m.volume) * (_mass / m.volume);
+    mm.SetMass(_mass);
+    mm.SetMoi(moi);
+    pose.Pos() = com;
+  }
+  else
+  {
+    return false;
+  }
+  _inertial.SetMassMatrix(mm);
+  _inertial.SetPose(pose);
+  return true;
+}
+
+//////////////////////////////////////////////////
+/// \brief Inertial of a rigid body in its frame, summed over the colliders
+/// below it (not those of nested rigid bodies) that carry a mass. A collider
+/// uses its authored center of mass, diagonal inertia and principal axes,
+/// else the inertia of its shape at its mass.
+/// \return False when no collider has a mass
+static bool CollidersInertial(const pxr::UsdPrim &_body, double _metersPerUnit,
+    math::Inertiald &_inertial)
+{
+  pxr::UsdGeomXformCache cache;
+  bool found = false;
+  math::Inertiald total;
+  const auto range =
+    pxr::UsdPrimRange(_body, pxr::UsdTraverseInstanceProxies());
+  for (auto it = range.begin(); it != range.end(); ++it)
+  {
+    const pxr::UsdPrim &p = *it;
+    if (p != _body && p.HasAPI<pxr::UsdPhysicsRigidBodyAPI>())
+    {
+      it.PruneChildren();
+      continue;
+    }
+    if (!p.HasAPI<pxr::UsdPhysicsCollisionAPI>() ||
+        !p.HasAPI<pxr::UsdPhysicsMassAPI>())
+    {
+      continue;
+    }
+    pxr::UsdPhysicsMassAPI massAPI(p);
+    float mass = 0;
+    massAPI.GetMassAttr().Get(&mass);
+    if (mass <= 0)
+      continue;
+
+    math::Inertiald local;
+    pxr::GfVec3f diag(0, 0, 0);
+    massAPI.GetDiagonalInertiaAttr().Get(&diag);
+    if (diag[0] > 0 && diag[1] > 0 && diag[2] > 0)
+    {
+      pxr::GfVec3f com(0, 0, 0);
+      pxr::GfQuatf axes(1, 0, 0, 0);
+      massAPI.GetCenterOfMassAttr().Get(&com);
+      massAPI.GetPrincipalAxesAttr().Get(&axes);
+      math::MassMatrix3d mm(mass, math::Vector3d(
+        diag[0], diag[1], diag[2]) * _metersPerUnit * _metersPerUnit,
+        math::Vector3d::Zero);
+      local.SetMassMatrix(mm);
+      local.SetPose(math::Pose3d(
+        math::Vector3d(com[0], com[1], com[2]) * _metersPerUnit,
+        math::Quaterniond(axes.GetReal(), axes.GetImaginary()[0],
+          axes.GetImaginary()[1], axes.GetImaginary()[2])));
+    }
+    else if (!ShapeInertial(p, mass, _metersPerUnit, local))
+    {
+      gzwarn << "No inertia for the collider [" << p.GetPath()
+             << "]: its mass is left out\n";
+      continue;
+    }
+
+    bool resets = false;
+    const pxr::GfMatrix4d rel =
+      cache.ComputeRelativeTransform(p, _body, &resets);
+    pxr::GfMatrix4d m = rel;
+    const pxr::GfMatrix4d rot = m.RemoveScaleShear();
+    const pxr::GfQuatd q = rot.ExtractRotationQuat();
+    const pxr::GfVec3d t = rel.ExtractTranslation();
+    const math::Pose3d toBody(
+      math::Vector3d(t[0], t[1], t[2]) * _metersPerUnit,
+      math::Quaterniond(q.GetReal(), q.GetImaginary()[0],
+        q.GetImaginary()[1], q.GetImaginary()[2]));
+    local.SetPose(toBody * local.Pose());
+    total = found ? total + local : local;
+    found = true;
+  }
+  if (found)
+    _inertial = total;
+  return found;
+}
+
+//////////////////////////////////////////////////
 void GetInertial(
   const pxr::UsdPrim &_prim,
   math::Inertiald &_inertial)
@@ -100,6 +380,20 @@ void GetInertial(
 
   if (_prim.HasAPI<pxr::UsdPhysicsRigidBodyAPI>())
   {
+    // Without a mass of its own, a body has the mass of its colliders
+    // (UsdPhysics MassAPI on collision prims, as in SimReady assets)
+    float bodyMass = 0;
+    pxr::UsdAttribute bodyMassAttr =
+      _prim.GetAttribute(pxr::TfToken("physics:mass"));
+    if (!bodyMassAttr || !bodyMassAttr.Get(&bodyMass) || bodyMass <= 0)
+    {
+      if (CollidersInertial(_prim,
+          pxr::UsdGeomGetStageMetersPerUnit(_prim.GetStage()), _inertial))
+      {
+        return;
+      }
+    }
+
     if (pxr::UsdAttribute massAttribute =
       _prim.GetAttribute(pxr::TfToken("physics:mass")))
     {
