@@ -73,6 +73,20 @@ inline namespace GZ_USD_VERSION_NAMESPACE {
 namespace usd
 {
 //////////////////////////////////////////////////
+/// \brief Nearest prim with the rigid body API among _prim and its ancestors
+/// \param[in] _prim A prim
+/// \return The rigid body prim, or an invalid prim when there is none
+static pxr::UsdPrim RigidBodyOf(const pxr::UsdPrim &_prim)
+{
+  for (pxr::UsdPrim p = _prim; p && !p.IsPseudoRoot(); p = p.GetParent())
+  {
+    if (p.HasAPI<pxr::UsdPhysicsRigidBodyAPI>())
+      return p;
+  }
+  return pxr::UsdPrim();
+}
+
+//////////////////////////////////////////////////
 void GetInertial(
   const pxr::UsdPrim &_prim,
   math::Inertiald &_inertial)
@@ -675,7 +689,8 @@ gz::usd::UsdErrors ParseUSDLinks(
     }
 
     if ((_prim.HasAPI<pxr::UsdPhysicsRigidBodyAPI>()
-      || pxr::KindRegistry::IsA(kindOfSchema, pxr::KindTokens->model))
+      || pxr::KindRegistry::IsA(kindOfSchema, pxr::KindTokens->model)
+      || RigidBodyOf(_prim))
       && (!collisionEnabled || _prim.HasAPI<pxr::UsdPhysicsMassAPI>()))
     {
       double metersPerUnit = data.second->MetersPerUnit();
