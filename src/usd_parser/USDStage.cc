@@ -100,7 +100,8 @@ namespace usd
     }
 
     // Keep all the USD paths
-    auto range = pxr::UsdPrimRange::Stage(referencee);
+    auto range = pxr::UsdPrimRange::Stage(
+      referencee, pxr::UsdTraverseInstanceProxies());
     for (auto const &_prim : range)
     {
       if (_prim.IsA<pxr::UsdShadeMaterial>())

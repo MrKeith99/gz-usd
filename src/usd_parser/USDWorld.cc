@@ -30,7 +30,9 @@
 #undef __DEPRECATED
 #include <pxr/usd/usd/primRange.h>
 #include <pxr/usd/usdGeom/camera.h>
+#include <pxr/usd/usdGeom/curves.h>
 #include <pxr/usd/usdGeom/gprim.h>
+#include <pxr/usd/usdGeom/points.h>
 #include <pxr/usd/usdGeom/scope.h>
 #include <pxr/usd/usdLux/boundableLightBase.h>
 #include <pxr/usd/usdLux/nonboundableLightBase.h>
@@ -63,6 +65,29 @@ namespace gz
 inline namespace GZ_USD_VERSION_NAMESPACE {
 namespace usd
 {
+  /// \brief Nearest prim with the rigid body API among _prim and its
+  /// ancestors below the model prim (the top level prim).
+  /// \param[in] _prim A prim of the model
+  /// \return The rigid body prim, or an invalid prim when there is none
+  static pxr::UsdPrim RigidBodyOf(const pxr::UsdPrim &_prim)
+  {
+    for (pxr::UsdPrim p = _prim;
+         p && p.GetPath().GetPathElementCount() > 1; p = p.GetParent())
+    {
+      if (p.HasAPI<pxr::UsdPhysicsRigidBodyAPI>())
+        return p;
+    }
+    return pxr::UsdPrim();
+  }
+
+  /// \brief Whether a gprim is a curve or point set (no SDF geometry)
+  /// \param[in] _prim A gprim
+  /// \return True for curves and points
+  static bool IsCurvesOrPoints(const pxr::UsdPrim &_prim)
+  {
+    return _prim.IsA<pxr::UsdGeomCurves>() || _prim.IsA<pxr::UsdGeomPoints>();
+  }
+
   gz::usd::UsdErrors parseUSDWorld(const std::string &_inputFileName,
       bool _useGazeboPlugins, sdf::World &_world)
   {
@@ -99,7 +124,9 @@ namespace usd
     // the key is the name of the link and the value is the scale value
     std::map<std::string, math::Vector3d> linkScaleMap;
 
-    auto range = pxr::UsdPrimRange::Stage(reference);
+    // Instance proxies: geometry of instanceable prims lives in prototypes.
+    auto range = pxr::UsdPrimRange::Stage(
+      reference, pxr::UsdTraverseInstanceProxies());
     for (const auto &prim : range)
     {
       // Skip materials, the data is already available in the USDData class
@@ -173,6 +200,13 @@ namespace usd
         {
           linkName = "/" + primPathTokens[0] + "/" + primPathTokens[1];
         }
+        // A prim below a rigid body (at any depth) belongs to that body's
+        // link, e.g. /asset/Geometry/body/mesh -> link /asset/Geometry/body
+        if (const pxr::UsdPrim body = RigidBodyOf(prim))
+        {
+          if (body.GetPath().GetPathElementCount() > 2)
+            linkName = pxr::TfStringify(body.GetPath());
+        }
       }
 
       sdf::Model *modelPtr = nullptr;
@@ -188,6 +222,18 @@ namespace usd
             "], but a sdf::Model with this name should exist."));
           return errors;
         }
+      }
+
+      // A model is dynamic when any prim of it is a rigid body, not only the
+      // top level prim
+      if (modelPtr && primPathTokens.size() > 1 &&
+          prim.HasAPI<pxr::UsdPhysicsRigidBodyAPI>())
+      {
+        bool enabled = true;
+        pxr::UsdPhysicsRigidBodyAPI(prim).GetRigidBodyEnabledAttr().Get(
+          &enabled);
+        if (enabled)
+          modelPtr->SetStatic(false);
       }
 
       if (_useGazeboPlugins && primType == "RosDifferentialBase")
@@ -342,6 +388,13 @@ namespace usd
       }
 
       if (!prim.IsA<pxr::UsdGeomGprim>() && !(primType == "Plane"))
+      {
+        continue;
+      }
+
+      // Curves and points have no SDF geometry: no link for them (e.g. grasp
+      // annotation curves next to a rigid body)
+      if (IsCurvesOrPoints(prim))
       {
         continue;
       }

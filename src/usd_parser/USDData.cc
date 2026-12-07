@@ -148,7 +148,8 @@ namespace usd {
 
     this->dataPtr->AddSubdirectories(this->dataPtr->directoryPath);
 
-    auto range = pxr::UsdPrimRange::Stage(referencee);
+    auto range = pxr::UsdPrimRange::Stage(
+      referencee, pxr::UsdTraverseInstanceProxies());
 
     for (auto const &_prim : range)
     {
@@ -194,7 +195,8 @@ namespace usd {
       return errors;
     }
 
-    auto range = pxr::UsdPrimRange::Stage(referencee);
+    auto range = pxr::UsdPrimRange::Stage(
+      referencee, pxr::UsdTraverseInstanceProxies());
 
     for (auto const &prim : range)
     {
