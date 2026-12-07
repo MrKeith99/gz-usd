@@ -1,0 +1,94 @@
+#usda 1.0
+(
+    defaultPrim = "asset"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+# A rigid body below the model prim (as in NVIDIA SimReady packages): the mass
+# is on the colliders (UsdPhysics MassAPI), one collider is instanced, and the
+# body has a grasp annotation curve.
+def Xform "asset" (
+    kind = "component"
+)
+{
+    def Scope "Geometry"
+    {
+        def Xform "body" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            double3 xformOp:translate = (0, 0, 0.5)
+            uniform token[] xformOpOrder = ["xformOp:translate"]
+
+            # Closed 0.2 x 0.4 x 0.6 box centered at (0.1, 0, 0), mass only:
+            # its inertia comes from the mesh
+            def Mesh "box" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 2, 3, 7, 6, 0, 4, 7, 3, 1, 2, 6, 5]
+                point3f[] points = [(0, -0.2, -0.3), (0.2, -0.2, -0.3), (0.2, 0.2, -0.3), (0, 0.2, -0.3), (0, -0.2, 0.3), (0.2, -0.2, 0.3), (0.2, 0.2, 0.3), (0, 0.2, 0.3)]
+                uniform token physics:approximation = "convexHull"
+                float physics:mass = 2
+            }
+
+            # Instanced collider with authored mass properties, 0.3 m along y
+            def Xform "handle" (
+                instanceable = true
+                prepend references = </HandlePrototype>
+            )
+            {
+                double3 xformOp:translate = (0, 0.3, 0)
+                uniform token[] xformOpOrder = ["xformOp:translate"]
+            }
+
+            def BasisCurves "grasp_curve"
+            {
+                int[] curveVertexCounts = [2]
+                point3f[] points = [(0, 0, 0), (0, 0, 0.1)]
+                uniform token type = "linear"
+            }
+        }
+    }
+}
+
+# 0.2 m cube, mass 1, whose top face does not share the side faces' vertices
+# (a seam 1e-5 m above them, as in many scanned or exported meshes): the
+# surface is open, so its inertia comes from a convex decomposition
+def Xform "open_asset"
+{
+    def Scope "Geometry"
+    {
+        def Xform "seam_box" (
+            prepend apiSchemas = ["PhysicsRigidBodyAPI"]
+        )
+        {
+            def Mesh "seam_box_mesh" (
+                prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+            )
+            {
+                int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+                int[] faceVertexIndices = [0, 3, 2, 1, 0, 1, 5, 4, 2, 3, 7, 6, 0, 4, 7, 3, 1, 2, 6, 5, 8, 9, 10, 11]
+                point3f[] points = [(-0.1, -0.1, -0.1), (0.1, -0.1, -0.1), (0.1, 0.1, -0.1), (-0.1, 0.1, -0.1), (-0.1, -0.1, 0.1), (0.1, -0.1, 0.1), (0.1, 0.1, 0.1), (-0.1, 0.1, 0.1), (-0.1, -0.1, 0.10001), (0.1, -0.1, 0.10001), (0.1, 0.1, 0.10001), (-0.1, 0.1, 0.10001)]
+                float physics:mass = 1
+            }
+        }
+    }
+}
+
+class Xform "HandlePrototype"
+{
+    def Mesh "handle_mesh" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMassAPI"]
+    )
+    {
+        int[] faceVertexCounts = [4, 4, 4, 4, 4, 4]
+        int[] faceVertexIndices = [0, 3, 2, 1, 4, 5, 6, 7, 0, 1, 5, 4, 2, 3, 7, 6, 0, 4, 7, 3, 1, 2, 6, 5]
+        point3f[] points = [(-0.05, -0.05, -0.05), (0.05, -0.05, -0.05), (0.05, 0.05, -0.05), (-0.05, 0.05, -0.05), (-0.05, -0.05, 0.05), (0.05, -0.05, 0.05), (0.05, 0.05, 0.05), (-0.05, 0.05, 0.05)]
+        point3f physics:centerOfMass = (0, 0, 0)
+        float3 physics:diagonalInertia = (0.01, 0.02, 0.03)
+        float physics:mass = 1
+    }
+}
